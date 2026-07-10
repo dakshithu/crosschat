@@ -162,15 +162,48 @@ def health():
 @app.post("/zoom")
 def zoom_to_discord():
     raw_body = request.get_data()
-    token = request.headers.get("Authorization") or request.args.get("token")
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
         body = {}
 
+    # --- 1. HANDLE NATIVE OUTGOING WEBHOOK FORMAT ---
+    # Native Outgoing Webhook app puts token/cmd directly in top level body layout
+    if "cmd" in body or "content" in body:
+        incoming_token = request.headers.get("Authorization") or body.get("token")
+        if incoming_token != ZOOM_WEBHOOK_SECRET_TOKEN:
+            logger.warning("Unauthorized native Outgoing Webhook token mismatch.")
+            return jsonify({"error": "unauthorized"}), 401
+
+        # DEDUPLICATION FILTER: Ignore messages sent by the Discord bot or the incoming link itself
+        sender_name = body.get("userName", "")
+        if "CrossChat" in sender_name or body.get("userId") == "bot":
+            logger.info("Ignored looped webhook message sent by bot user: %s", sender_name)
+            return jsonify({"ok": True, "status": "ignored loop"}), 200
+
+        if not bot.is_ready():
+            return jsonify({"error": "discord bot is not ready"}), 503
+
+        text = body.get("content", "").strip()
+        if not text:
+            return jsonify({"ok": True, "status": "no text"})
+
+        future = asyncio.run_coroutine_threadsafe(
+            send_to_discord(f"**Zoom [{sender_name}]:** {text}"),
+            bot.loop,
+        )
+        try:
+            future.result(timeout=10)
+            return jsonify({"ok": True})
+        except Exception as exc:
+            logger.exception("Failed to relay Zoom text to Discord")
+            return jsonify({"error": str(exc)}), 500
+
+    # --- 2. FALLBACK FOR STANDARD EVENT SUBSCRIPTION FORMAT ---
     validation = _zoom_validation_response(body)
     if validation:
         return jsonify(validation)
 
+    token = request.headers.get("Authorization") or request.args.get("token")
     body_token = body.get("token") if isinstance(body, dict) else None
     signed_by_zoom = _verify_zoom_signature(raw_body)
     authorized_manual_test = ZOOM_VERIFICATION_TOKEN and (
