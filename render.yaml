@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: crosschat
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 1 --threads 8 --timeout 0
+    envVars:
+      - key: DISCORD_CHANNEL_ID
+        sync: false
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: ZOOM_VERIFICATION_TOKEN
+        sync: false
+      - key: ZOOM_WEBHOOK_URL
+        sync: false
+      - key: ZOOM_WEBHOOK_SECRET_TOKEN
+        sync: false
